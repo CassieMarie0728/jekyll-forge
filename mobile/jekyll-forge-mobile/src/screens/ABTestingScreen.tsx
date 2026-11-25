@@ -11,16 +11,24 @@ import {
   Alert,
 } from "react-native";
 import { trpc } from "../utils/trpc";
+import { enqueueAbVariationPublish } from "../services/offlineQueueProducers";
 
 interface Variation {
-  id: string;
-  index: number;
+  variationIndex: number;
   tone: string;
   angle: string;
-  title: string;
-  preview: string;
-  status: string;
+  headline: string;
+  content: string;
 }
+
+const AB_PLATFORMS = [
+  "twitter",
+  "linkedin",
+  "facebook",
+  "instagram",
+] as const;
+
+type AbPlatform = (typeof AB_PLATFORMS)[number];
 
 interface TestResult {
   variationIndex: number;
@@ -31,16 +39,25 @@ interface TestResult {
   engagementRate: number;
 }
 
-export default function ABTestingScreen({ route, navigation }: any) {
-  const { postId, siteId, post } = route.params || {};
+type ABTestingScreenProps = {
+  route: {
+    params?: {
+      postId?: number;
+      post?: { title?: string; content?: string };
+    };
+  };
+};
+
+export default function ABTestingScreen({ route }: ABTestingScreenProps) {
+  const { postId, post } = route.params || {};
   const [activeTab, setActiveTab] = useState<"generate" | "results">(
     "generate"
   );
   const [isGenerating, setIsGenerating] = useState(false);
   const [variations, setVariations] = useState<Variation[]>([]);
-  const [testResults, setTestResults] = useState<TestResult[]>([]);
+  const [testResults] = useState<TestResult[]>([]);
   const [variationCount, setVariationCount] = useState(3);
-  const [selectedPlatforms, setSelectedPlatforms] = useState<string[]>([
+  const [selectedPlatforms, setSelectedPlatforms] = useState<AbPlatform[]>([
     "twitter",
     "linkedin",
   ]);
@@ -49,19 +66,26 @@ export default function ABTestingScreen({ route, navigation }: any) {
   const publishMutation = trpc.abTesting.publishVariation.useMutation();
 
   const handleGenerateVariations = async () => {
+    if (typeof postId !== "number") {
+      Alert.alert("Error", "Save the post before generating variations.");
+      return;
+    }
     setIsGenerating(true);
     try {
       const response = await generateMutation.mutateAsync({
         postId,
         count: variationCount,
         content: post?.content || "",
-        title: post?.title || "",
+        headline: post?.title || "",
       });
 
       setVariations(response.variations);
       setActiveTab("results");
-    } catch (error: any) {
-      Alert.alert("Error", error.message || "Failed to generate variations");
+    } catch (error: unknown) {
+      Alert.alert(
+        "Error",
+        error instanceof Error ? error.message : "Failed to generate variations"
+      );
     } finally {
       setIsGenerating(false);
     }
@@ -70,6 +94,10 @@ export default function ABTestingScreen({ route, navigation }: any) {
   const handlePublishVariations = async () => {
     if (variations.length === 0) {
       Alert.alert("Error", "No variations to publish");
+      return;
+    }
+    if (typeof postId !== "number" || selectedPlatforms.length === 0) {
+      Alert.alert("Error", "Select at least one platform and save the post first.");
       return;
     }
 
@@ -82,18 +110,35 @@ export default function ABTestingScreen({ route, navigation }: any) {
           text: "Publish",
           onPress: async () => {
             try {
+              let publishedCount = 0;
+              let queuedCount = 0;
               for (const variation of variations) {
-                await publishMutation.mutateAsync({
+                const payload = {
                   postId,
-                  variationIndex: variation.index,
+                  variationIndex: variation.variationIndex,
                   platforms: selectedPlatforms,
-                });
+                };
+                try {
+                  await publishMutation.mutateAsync(payload);
+                  publishedCount += 1;
+                } catch (error) {
+                  console.warn("Queueing A/B variation for retry:", error);
+                  await enqueueAbVariationPublish(payload);
+                  queuedCount += 1;
+                }
               }
-              Alert.alert("Success", "All variations published");
-            } catch (error: any) {
+              Alert.alert(
+                queuedCount > 0 ? "Variations queued" : "Success",
+                queuedCount > 0
+                  ? `${publishedCount} variation(s) published and ${queuedCount} will retry when online.`
+                  : "All variations published"
+              );
+            } catch (error: unknown) {
               Alert.alert(
                 "Error",
-                error.message || "Failed to publish variations"
+                error instanceof Error
+                  ? error.message
+                  : "Failed to publish variations"
               );
             }
           },
@@ -103,7 +148,7 @@ export default function ABTestingScreen({ route, navigation }: any) {
   };
 
   const renderVariationCard = (variation: Variation) => (
-    <View key={variation.id} style={styles.variationCard}>
+    <View key={variation.variationIndex} style={styles.variationCard}>
       <View style={styles.variationHeader}>
         <View style={styles.variationBadges}>
           <View style={styles.badge}>
@@ -114,13 +159,13 @@ export default function ABTestingScreen({ route, navigation }: any) {
           </View>
         </View>
         <Text style={styles.variationIndex}>
-          Variation {variation.index + 1}
+          Variation {variation.variationIndex}
         </Text>
       </View>
 
-      <Text style={styles.variationTitle}>{variation.title}</Text>
+      <Text style={styles.variationTitle}>{variation.headline}</Text>
       <Text style={styles.variationPreview} numberOfLines={3}>
-        {variation.preview}
+        {variation.content}
       </Text>
 
       <View style={styles.variationActions}>
@@ -262,7 +307,7 @@ export default function ABTestingScreen({ route, navigation }: any) {
             <View style={styles.optionSection}>
               <Text style={styles.optionLabel}>Publish Platforms</Text>
               <View style={styles.platformButtons}>
-                {["twitter", "linkedin", "facebook", "instagram"].map(
+                {AB_PLATFORMS.map(
                   platform => (
                     <TouchableOpacity
                       key={platform}
@@ -271,7 +316,7 @@ export default function ABTestingScreen({ route, navigation }: any) {
                         selectedPlatforms.includes(platform) &&
                           styles.platformButtonActive,
                       ]}
-                      onPress={() => {
+                  onPress={() => {
                         setSelectedPlatforms(prev =>
                           prev.includes(platform)
                             ? prev.filter(p => p !== platform)
@@ -341,7 +386,7 @@ export default function ABTestingScreen({ route, navigation }: any) {
             <FlatList
               data={variations}
               renderItem={({ item }) => renderVariationCard(item)}
-              keyExtractor={item => item.id}
+              keyExtractor={item => String(item.variationIndex)}
               scrollEnabled={false}
               style={styles.variationsList}
             />

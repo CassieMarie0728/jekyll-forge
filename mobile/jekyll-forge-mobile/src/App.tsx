@@ -1,14 +1,14 @@
 import { useEffect } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { httpBatchLink } from "@trpc/client";
-import superjson from "superjson";
 import { View, ActivityIndicator } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useAuthStore } from "./stores/authStore";
-import { trpc } from "./utils/trpc";
+import { getTrpcClient, trpc } from "./utils/trpc";
 import RootNavigator from "./navigation/RootNavigator";
 import { ToastProvider } from "./components/Toast";
 import { haptics } from "./utils/haptics";
+import { syncService } from "./services/syncService";
+import { pushNotificationService } from "./services/pushNotifications";
+import { replayOfflineQueueItem } from "./services/offlineReplayDispatcher";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -19,35 +19,17 @@ const queryClient = new QueryClient({
   },
 });
 
-const getTrpcClient = () => {
-  return trpc.createClient({
-    links: [
-      httpBatchLink({
-        url:
-          process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000/api/trpc",
-        async headers() {
-          const token = await AsyncStorage.getItem("authToken");
-          return {
-            authorization: token ? `Bearer ${token}` : "",
-          };
-        },
-      }),
-    ],
-    transformer: superjson,
-  });
-};
-
-interface AppContentProps {
-  isAuthenticated: boolean;
-}
-
-function AppContent({ isAuthenticated }: AppContentProps) {
+function AppContent() {
   const { isLoading, checkAuth } = useAuthStore();
   const trpcClient = getTrpcClient();
+
+  syncService.configureProcessor(item => replayOfflineQueueItem(trpcClient, item));
 
   useEffect(() => {
     checkAuth();
     haptics.initialize();
+    pushNotificationService.configureClient(trpcClient);
+    void pushNotificationService.initialize();
   }, []);
 
   if (isLoading) {
@@ -68,17 +50,16 @@ function AppContent({ isAuthenticated }: AppContentProps) {
   return (
     <trpc.Provider client={trpcClient} queryClient={queryClient}>
       <QueryClientProvider client={queryClient}>
-        <RootNavigator isAuthenticated={isAuthenticated} />
+        <RootNavigator />
       </QueryClientProvider>
     </trpc.Provider>
   );
 }
 
 export default function App() {
-  const { isAuthenticated } = useAuthStore();
   return (
     <ToastProvider>
-      <AppContent isAuthenticated={isAuthenticated} />
+      <AppContent />
     </ToastProvider>
   );
 }

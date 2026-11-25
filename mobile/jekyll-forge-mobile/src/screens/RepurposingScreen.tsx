@@ -33,12 +33,26 @@ const REPURPOSING_FORMATS = [
   { format: "email", title: "Email Campaign", icon: "✉️" },
   { format: "podcast", title: "Podcast Outline", icon: "🎙️" },
   { format: "slides", title: "Slide Deck", icon: "📊" },
-];
+] as const;
 
-export default function RepurposingScreen({ route, navigation }: any) {
+type RepurposingFormat = (typeof REPURPOSING_FORMATS)[number]["format"];
+
+type RepurposingScreenProps = {
+  route: {
+    params?: {
+      postId?: number;
+      siteId?: number;
+      post?: { title?: string; content?: string };
+    };
+  };
+};
+
+export default function RepurposingScreen({ route }: RepurposingScreenProps) {
   const { postId, siteId, post } = route.params || {};
   const [isGenerating, setIsGenerating] = useState(false);
-  const [selectedFormats, setSelectedFormats] = useState<string[]>([]);
+  const [selectedFormats, setSelectedFormats] = useState<RepurposingFormat[]>(
+    []
+  );
   const [repurposedContent, setRepurposedContent] = useState<
     RepurposedContent[]
   >([]);
@@ -46,9 +60,9 @@ export default function RepurposingScreen({ route, navigation }: any) {
     "generate"
   );
 
-  const generateMutation = trpc.repurposing.generateVariations.useMutation();
+  const generateMutation = trpc.repurposing.generate.useMutation();
 
-  const handleFormatToggle = (format: string) => {
+  const handleFormatToggle = (format: RepurposingFormat) => {
     setSelectedFormats(prev =>
       prev.includes(format) ? prev.filter(f => f !== format) : [...prev, format]
     );
@@ -60,24 +74,45 @@ export default function RepurposingScreen({ route, navigation }: any) {
       return;
     }
 
+    if (typeof postId !== "number" || typeof siteId !== "number") {
+      Alert.alert("Error", "Save the post before generating repurposed content.");
+      return;
+    }
+
     setIsGenerating(true);
     try {
       const results = await Promise.all(
         selectedFormats.map(async format => {
           const response = await generateMutation.mutateAsync({
             postId,
+            siteId,
             format,
-            content: post?.content || "",
-            title: post?.title || "",
           });
-          return response;
+          const formatDetails = REPURPOSING_FORMATS.find(
+            item => item.format === response.format
+          );
+          return {
+            format: response.format,
+            title: formatDetails?.title || response.format,
+            icon: formatDetails?.icon || "✦",
+            content: response.content,
+            metadata: {
+              characterCount: response.content.length,
+              wordCount: response.content.trim()
+                ? response.content.trim().split(/\s+/).length
+                : 0,
+            },
+          };
         })
       );
 
       setRepurposedContent(results);
       setActiveTab("results");
-    } catch (error: any) {
-      Alert.alert("Error", error.message || "Failed to generate content");
+    } catch (error: unknown) {
+      Alert.alert(
+        "Error",
+        error instanceof Error ? error.message : "Failed to generate content"
+      );
     } finally {
       setIsGenerating(false);
     }
@@ -87,7 +122,7 @@ export default function RepurposingScreen({ route, navigation }: any) {
     Alert.alert("Copied", `${format} content copied to clipboard`);
   };
 
-  const handlePublishContent = (format: string, content: string) => {
+  const handlePublishContent = (format: string, _content: string) => {
     Alert.alert("Publish", `Ready to publish to ${format}?`, [
       { text: "Cancel", onPress: () => {} },
       {
@@ -99,7 +134,7 @@ export default function RepurposingScreen({ route, navigation }: any) {
     ]);
   };
 
-  const renderFormatCard = (item: (typeof REPURPOSING_FORMATS)[0]) => (
+  const renderFormatCard = (item: (typeof REPURPOSING_FORMATS)[number]) => (
     <TouchableOpacity
       key={item.format}
       style={[

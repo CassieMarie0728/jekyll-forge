@@ -1,5 +1,7 @@
-import { eq, and, desc, asc, lt, inArray } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/mysql2";
+import { getRuntimeEnv } from "./_core/runtime";
+import { eq, and, desc, asc, lt, inArray, gt, isNull } from "drizzle-orm";
+import { createHash } from "crypto";
+import { drizzle } from "drizzle-orm/d1";
 import {
   InsertUser,
   users,
@@ -29,6 +31,8 @@ import {
   scheduledSocialPosts,
   InsertScheduledSocialPost,
   ScheduledSocialPost,
+  mobileDeviceTokens,
+  mobileAuthCodes,
   contentAnalytics,
   InsertContentAnalytics,
   ContentAnalytics,
@@ -38,20 +42,114 @@ import {
   ContentVariation,
   AbTestResult,
   AbTestSummary,
+  userAiProviders,
+  InsertUserAiProvider,
+  UserAiProvider,
 } from "../drizzle/schema";
 
-let _db: ReturnType<typeof drizzle> | null = null;
-
 export async function getDb() {
-  if (!_db && process.env.DATABASE_URL) {
-    try {
-      _db = drizzle(process.env.DATABASE_URL);
-    } catch (error) {
-      console.warn("[Database] Failed to connect:", error);
-      _db = null;
-    }
+  const env = getRuntimeEnv();
+  return drizzle(env.DB);
+}
+
+const hashMobileAuthCode = (code: string) =>
+  createHash("sha256").update(code).digest("hex");
+
+export async function createMobileAuthCode(
+  userId: number,
+  code: string,
+  expiresAt: Date
+): Promise<void> {
+  const database = await getDb();
+  if (!database) throw new Error("DB not available");
+
+  await database.insert(mobileAuthCodes).values({
+    userId,
+    codeHash: hashMobileAuthCode(code),
+    expiresAt,
+  });
+}
+
+export async function consumeMobileAuthCode(code: string) {
+  const database = await getDb();
+  if (!database) throw new Error("DB not available");
+
+  const codeHash = hashMobileAuthCode(code);
+  const now = new Date();
+  const records = await database
+    .select()
+    .from(mobileAuthCodes)
+    .where(
+      and(
+        eq(mobileAuthCodes.codeHash, codeHash),
+        isNull(mobileAuthCodes.usedAt),
+        gt(mobileAuthCodes.expiresAt, now)
+      )
+    )
+    .limit(1);
+
+  const record = records[0];
+  if (!record) return null;
+
+  const updateResult = await database
+    .update(mobileAuthCodes)
+    .set({ usedAt: now })
+    .where(
+      and(eq(mobileAuthCodes.id, record.id), isNull(mobileAuthCodes.usedAt))
+    );
+
+  if (updateResult.meta.changes !== 1) return null;
+
+  const usersFound = await database
+    .select()
+    .from(users)
+    .where(eq(users.id, record.userId))
+    .limit(1);
+  return usersFound[0] ?? null;
+}
+
+export async function registerMobileDeviceToken(
+  userId: number,
+  token: string,
+  platform: "android" = "android"
+): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+
+  const existing = await db
+    .select({ id: mobileDeviceTokens.id })
+    .from(mobileDeviceTokens)
+    .where(eq(mobileDeviceTokens.token, token))
+    .limit(1);
+
+  if (existing[0]) {
+    await db
+      .update(mobileDeviceTokens)
+      .set({ userId, platform, enabled: true })
+      .where(eq(mobileDeviceTokens.id, existing[0].id));
+    return;
   }
-  return _db;
+
+  await db
+    .insert(mobileDeviceTokens)
+    .values({ userId, token, platform, enabled: true });
+}
+
+export async function revokeMobileDeviceToken(
+  userId: number,
+  token: string
+): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db
+    .update(mobileDeviceTokens)
+    .set({ enabled: false })
+    .where(
+      and(
+        eq(mobileDeviceTokens.userId, userId),
+        eq(mobileDeviceTokens.token, token)
+      )
+    );
 }
 
 // ─── Repurposed Content ───────────────────────────────────────────────────────
@@ -61,7 +159,7 @@ export async function createRepurposedContent(
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const result = await db.insert(repurposedContent).values(data);
-  return result[0].insertId as number;
+  return Number(result.meta.last_row_id);
 }
 
 export async function getRepurposedContentByPostId(
@@ -158,7 +256,7 @@ export async function upsertUser(user: InsertUser): Promise<void> {
   await db
     .insert(users)
     .values(values)
-    .onDuplicateKeyUpdate({ set: updateSet });
+    .onConflictDoUpdate({ target: users.openId, set: updateSet });
 }
 
 export async function getUserByOpenId(openId: string) {
@@ -221,7 +319,7 @@ export async function upsertSite(data: InsertSite): Promise<number> {
   const result = await db
     .insert(sites)
     .values({ ...data, lastAccessedAt: new Date() });
-  return Number((result as unknown as { insertId: number }).insertId);
+  return Number(result.meta.last_row_id);
 }
 
 export async function updateSite(
@@ -298,7 +396,7 @@ export async function upsertPost(data: InsertPost): Promise<number> {
     return existing[0].id;
   }
   const result = await db.insert(posts).values(data);
-  return Number((result as unknown as { insertId: number }).insertId);
+  return Number(result.meta.last_row_id);
 }
 
 export async function updatePost(
@@ -312,6 +410,12 @@ export async function updatePost(
     .update(posts)
     .set(data)
     .where(and(eq(posts.id, id), eq(posts.userId, userId)));
+}
+
+export async function deletePost(id: number, userId: number): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  await db.delete(posts).where(and(eq(posts.id, id), eq(posts.userId, userId)));
 }
 
 export async function autosavePost(
@@ -337,7 +441,7 @@ export async function createSnapshot(data: InsertSnapshot): Promise<number> {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const result = await db.insert(snapshots).values(data);
-  return Number((result as unknown as { insertId: number }).insertId);
+  return Number(result.meta.last_row_id);
 }
 
 export async function getSnapshotsByPost(
@@ -383,11 +487,22 @@ export async function getAssetsBySiteId(siteId: number, userId: number) {
     .orderBy(desc(assets.createdAt));
 }
 
+export async function getAssetById(id: number, userId: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db
+    .select()
+    .from(assets)
+    .where(and(eq(assets.id, id), eq(assets.userId, userId)))
+    .limit(1);
+  return result[0];
+}
+
 export async function createAsset(data: InsertAsset): Promise<number> {
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const result = await db.insert(assets).values(data);
-  return Number((result as unknown as { insertId: number }).insertId);
+  return Number(result.meta.last_row_id);
 }
 
 export async function updateAsset(
@@ -448,7 +563,10 @@ export async function upsertAiSettings(data: InsertAiSetting): Promise<void> {
   const db = await getDb();
   if (!db) return;
   const { userId, ...rest } = data;
-  await db.insert(aiSettings).values(data).onDuplicateKeyUpdate({ set: rest });
+  await db
+    .insert(aiSettings)
+    .values(data)
+    .onConflictDoUpdate({ target: aiSettings.userId, set: rest });
 }
 
 export async function incrementAiUsage(
@@ -468,6 +586,109 @@ export async function incrementAiUsage(
       totalOutputTokens: (current.totalOutputTokens ?? 0) + outputTokens,
     })
     .where(eq(aiSettings.userId, userId));
+}
+
+// ─── User-owned AI provider keys ─────────────────────────────────────────────
+export async function getUserAiProviders(
+  userId: number
+): Promise<UserAiProvider[]> {
+  const db = await getDb();
+  if (!db) return [];
+  return db
+    .select()
+    .from(userAiProviders)
+    .where(eq(userAiProviders.userId, userId))
+    .orderBy(asc(userAiProviders.provider));
+}
+
+export async function getUserAiProvider(
+  userId: number,
+  provider: UserAiProvider["provider"]
+): Promise<UserAiProvider | undefined> {
+  const db = await getDb();
+  if (!db) return undefined;
+  const result = await db
+    .select()
+    .from(userAiProviders)
+    .where(
+      and(
+        eq(userAiProviders.userId, userId),
+        eq(userAiProviders.provider, provider)
+      )
+    )
+    .limit(1);
+  return result[0];
+}
+
+export async function upsertUserAiProvider(
+  data: InsertUserAiProvider
+): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+
+  const { userId, provider, ...updateValues } = data;
+  await db
+    .insert(userAiProviders)
+    .values(data)
+    .onConflictDoUpdate({
+      target: [userAiProviders.userId, userAiProviders.provider],
+      set: { ...updateValues, updatedAt: new Date() },
+    });
+}
+
+export async function setUserAiProviderEnabled(
+  userId: number,
+  provider: UserAiProvider["provider"],
+  enabled: boolean
+): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+  await db
+    .update(userAiProviders)
+    .set({ enabled, updatedAt: new Date() })
+    .where(
+      and(
+        eq(userAiProviders.userId, userId),
+        eq(userAiProviders.provider, provider)
+      )
+    );
+}
+
+export async function activateUserAiProvider(
+  userId: number,
+  provider: UserAiProvider["provider"]
+): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+  await db
+    .update(userAiProviders)
+    .set({ enabled: false, updatedAt: new Date() })
+    .where(eq(userAiProviders.userId, userId));
+  await db
+    .update(userAiProviders)
+    .set({ enabled: true, updatedAt: new Date() })
+    .where(
+      and(
+        eq(userAiProviders.userId, userId),
+        eq(userAiProviders.provider, provider)
+      )
+    );
+}
+
+export async function deleteUserAiProvider(
+  userId: number,
+  provider: UserAiProvider["provider"]
+): Promise<void> {
+  const db = await getDb();
+  if (!db) throw new Error("DB not available");
+  await db
+    .delete(userAiProviders)
+    .where(
+      and(
+        eq(userAiProviders.userId, userId),
+        eq(userAiProviders.provider, provider)
+      )
+    );
 }
 
 // ─── Scheduled Posts ─────────────────────────────────────────────────────
@@ -491,7 +712,7 @@ export async function createScheduledPost(
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const result = await db.insert(scheduledPosts).values(data);
-  return Number((result as unknown as { insertId: number }).insertId);
+  return Number(result.meta.last_row_id);
 }
 
 export async function updateScheduledPost(
@@ -536,7 +757,7 @@ export async function createScheduledSocialPost(
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const result = await db.insert(scheduledSocialPosts).values(data);
-  return Number((result as unknown as { insertId: number }).insertId);
+  return Number(result.meta.last_row_id);
 }
 
 export async function getScheduledSocialPostById(
@@ -627,7 +848,7 @@ export async function createReusableBlock(
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const result = await db.insert(reusableBlocks).values(data);
-  return Number((result as unknown as { insertId: number }).insertId);
+  return Number(result.meta.last_row_id);
 }
 
 export async function updateReusableBlock(
@@ -700,7 +921,7 @@ export async function createSocialMediaAccount(
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const result = await db.insert(socialMediaAccounts).values(data);
-  return result[0].insertId as number;
+  return Number(result.meta.last_row_id);
 }
 
 export async function getSocialMediaAccountsByUserId(
@@ -775,7 +996,7 @@ export async function createContentAnalytics(
   const db = await getDb();
   if (!db) throw new Error("DB not available");
   const result = await db.insert(contentAnalytics).values(data);
-  return result[0].insertId as number;
+  return Number(result.meta.last_row_id);
 }
 
 export async function getContentAnalyticsByRepurposedId(
@@ -798,7 +1019,7 @@ export async function getContentAnalyticsByRepurposedId(
 
 export async function getContentAnalyticsByPlatform(
   userId: number,
-  platform: "twitter" | "linkedin"
+  platform: "twitter" | "linkedin" | "facebook" | "instagram"
 ): Promise<ContentAnalytics[]> {
   const db = await getDb();
   if (!db) return [];
@@ -907,17 +1128,24 @@ export async function createContentVariation(
   });
 }
 
-export async function getContentVariations(postId: number) {
+export async function getContentVariations(postId: number, userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   return db
     .select()
     .from(contentVariations)
-    .where(eq(contentVariations.postId, postId));
+    .where(
+      and(
+        eq(contentVariations.postId, postId),
+        eq(contentVariations.userId, userId)
+      )
+    );
 }
 
 export async function updateVariationStatus(
-  variationId: number,
+  postId: number,
+  userId: number,
+  variationIndex: number,
   status: "draft" | "published" | "archived"
 ) {
   const db = await getDb();
@@ -925,7 +1153,13 @@ export async function updateVariationStatus(
   return db
     .update(contentVariations)
     .set({ status, updatedAt: new Date() })
-    .where(eq(contentVariations.id, variationId));
+    .where(
+      and(
+        eq(contentVariations.postId, postId),
+        eq(contentVariations.userId, userId),
+        eq(contentVariations.variationIndex, variationIndex)
+      )
+    );
 }
 
 export async function createAbTestResult(
@@ -949,6 +1183,7 @@ export async function createAbTestResult(
 
 export async function updateAbTestMetrics(
   testResultId: number,
+  userId: number,
   metrics: {
     impressions?: number;
     engagements?: number;
@@ -972,16 +1207,20 @@ export async function updateAbTestMetrics(
       engagementRate: engagementRate.toString() as any,
       updatedAt: new Date(),
     })
-    .where(eq(abTestResults.id, testResultId));
+    .where(
+      and(eq(abTestResults.id, testResultId), eq(abTestResults.userId, userId))
+    );
 }
 
-export async function getAbTestResults(postId: number) {
+export async function getAbTestResults(postId: number, userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   return db
     .select()
     .from(abTestResults)
-    .where(eq(abTestResults.postId, postId));
+    .where(
+      and(eq(abTestResults.postId, postId), eq(abTestResults.userId, userId))
+    );
 }
 
 export async function createAbTestSummary(
@@ -1003,6 +1242,7 @@ export async function createAbTestSummary(
 
 export async function updateAbTestSummary(
   summaryId: number,
+  userId: number,
   winningVariationIndex: number,
   winningMetric: string,
   insights: Record<string, unknown>
@@ -1018,15 +1258,19 @@ export async function updateAbTestSummary(
       status: "completed",
       updatedAt: new Date(),
     })
-    .where(eq(abTestSummary.id, summaryId));
+    .where(
+      and(eq(abTestSummary.id, summaryId), eq(abTestSummary.userId, userId))
+    );
 }
 
-export async function getAbTestSummary(postId: number) {
+export async function getAbTestSummary(postId: number, userId: number) {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
   return db
     .select()
     .from(abTestSummary)
-    .where(eq(abTestSummary.postId, postId))
+    .where(
+      and(eq(abTestSummary.postId, postId), eq(abTestSummary.userId, userId))
+    )
     .limit(1);
 }

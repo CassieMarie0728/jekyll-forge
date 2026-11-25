@@ -1,25 +1,31 @@
 import { createTRPCReact } from "@trpc/react-query";
 import { httpBatchLink } from "@trpc/client";
 import superjson from "superjson";
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import type { AppRouter } from "../../../server/routers";
+import * as SecureStore from "expo-secure-store";
+import type { AppRouter } from "../../../../shared/mobileApi";
+import { getMobileTrpcUrl } from "./apiBaseUrl";
 
-export const trpc = createTRPCReact<AppRouter>();
+// `import type` is erased from the native bundle, keeping server-only runtime
+// dependencies out of Android while enforcing the same tRPC contract at compile time.
+const mobileTrpcFactory = createTRPCReact<AppRouter>();
+export const trpc = mobileTrpcFactory;
+
+const getTrpcUrl = () => getMobileTrpcUrl(process.env.EXPO_PUBLIC_API_URL);
 
 export const getTrpcClient = (token?: string) => {
   return trpc.createClient({
     links: [
       httpBatchLink({
-        url:
-          process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000/api/trpc",
+        url: getTrpcUrl(),
+        transformer: superjson,
         async headers() {
-          const authToken = token || (await AsyncStorage.getItem("authToken"));
+          const authToken =
+            token || (await SecureStore.getItemAsync("authToken"));
           return {
             authorization: authToken ? `Bearer ${authToken}` : "",
           };
         },
       }),
     ],
-    transformer: superjson,
   });
 };

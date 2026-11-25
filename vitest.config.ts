@@ -12,9 +12,23 @@ export default defineConfig({
       "@assets": path.resolve(templateRoot, "attached_assets"),
     },
   },
+  css: {
+    modules: {
+      classNameStrategy: "non-scoped",
+    },
+  },
   test: {
     environment: "jsdom",
-    include: ["server/**/*.test.ts", "server/**/*.spec.ts", "client/**/*.test.tsx", "client/**/*.spec.tsx"],
+    environmentMatchGlobs: [["server/**", "node"]],
+    include: [
+      "server/**/*.test.ts",
+      "server/**/*.spec.ts",
+      "client/**/*.test.ts",
+      "client/**/*.spec.ts",
+      "client/**/*.test.tsx",
+      "client/**/*.spec.tsx",
+    ],
+    exclude: ["**/node_modules/**"],
     setupFiles: ["client/src/test/setup.ts"],
     globals: true,
   },

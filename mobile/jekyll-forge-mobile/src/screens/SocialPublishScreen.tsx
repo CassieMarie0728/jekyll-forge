@@ -12,14 +12,7 @@ import {
   FlatList,
 } from "react-native";
 import { trpc } from "../utils/trpc";
-
-interface ConnectedAccount {
-  id: string;
-  platform: "twitter" | "linkedin" | "facebook" | "instagram";
-  username: string;
-  connected: boolean;
-  icon: string;
-}
+import { enqueueSocialPublish } from "../services/offlineQueueProducers";
 
 interface PublishTarget {
   platform: "twitter" | "linkedin" | "facebook" | "instagram";
@@ -28,8 +21,19 @@ interface PublishTarget {
   name: string;
 }
 
-export default function SocialPublishScreen({ route }: any) {
-  const { postId, title, content } = route.params || {};
+type SocialPublishScreenProps = {
+  route: {
+    params?: {
+      postId?: number;
+      repurposedContentId?: number;
+      title?: string;
+      content?: string;
+    };
+  };
+};
+
+export default function SocialPublishScreen({ route }: SocialPublishScreenProps) {
+  const { postId, repurposedContentId = postId, title, content } = route.params || {};
   const [selectedPlatforms, setSelectedPlatforms] = useState<PublishTarget[]>([
     { platform: "twitter", selected: false, icon: "𝕏", name: "Twitter/X" },
     { platform: "linkedin", selected: false, icon: "💼", name: "LinkedIn" },
@@ -38,6 +42,7 @@ export default function SocialPublishScreen({ route }: any) {
   ]);
 
   const [loading, setLoading] = useState(false);
+  const connectedAccountsQuery = trpc.socialMedia.getAccounts.useQuery();
   const publishMutation = trpc.socialMedia.publishContent.useMutation();
 
   const handlePlatformToggle = (platform: string) => {
@@ -55,16 +60,44 @@ export default function SocialPublishScreen({ route }: any) {
       Alert.alert("Error", "Please select at least one platform");
       return;
     }
+    if (typeof repurposedContentId !== "number") {
+      Alert.alert("Error", "Generate repurposed content before publishing it.");
+      return;
+    }
 
     setLoading(true);
     try {
+      let publishedCount = 0;
+      let queuedCount = 0;
       for (const platform of selected) {
-        await publishMutation.mutateAsync({
-          repurposedContentId: postId,
-          platform: platform.platform,
-        });
+        const account = connectedAccountsQuery.data?.find(
+          item => item.platform === platform.platform && item.isConnected
+        );
+        if (!account) {
+          throw new Error(`Connect a ${platform.name} account before publishing.`);
+        }
+        try {
+          await publishMutation.mutateAsync({
+            repurposedContentId,
+            accountId: account.id,
+          });
+          publishedCount += 1;
+        } catch (error) {
+          console.warn(`Queueing ${platform.name} publication for retry:`, error);
+          await enqueueSocialPublish({
+            kind: "social-content",
+            repurposedContentId,
+            accountId: account.id,
+          });
+          queuedCount += 1;
+        }
       }
-      Alert.alert("Success", "Post published to selected platforms");
+      Alert.alert(
+        queuedCount > 0 ? "Publication queued" : "Success",
+        queuedCount > 0
+          ? `${publishedCount} publication(s) completed and ${queuedCount} will retry when online.`
+          : "Post published to selected platforms"
+      );
     } catch (error) {
       Alert.alert("Error", "Failed to publish post");
       console.error("Publish error:", error);

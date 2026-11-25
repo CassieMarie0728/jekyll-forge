@@ -46,8 +46,9 @@ import {
 import CommandPalette from "./CommandPalette";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/contexts/ThemeContext";
-import { getLoginUrl } from "@/const";
 import { toast } from "sonner";
+
+import { useDisplayMode } from "@/lib/displayMode";
 
 const NAV_ITEMS = [
   {
@@ -56,6 +57,11 @@ const NAV_ITEMS = [
     href: (id: string) => `/dashboard/${id}`,
   },
   { icon: FileText, label: "Posts", href: (id: string) => `/editor/${id}` },
+  {
+    icon: FileText,
+    label: "Repository files",
+    href: (id: string) => `/inventory/${id}`,
+  },
   { icon: Image, label: "Assets", href: (id: string) => `/assets/${id}` },
   {
     icon: Calendar,
@@ -71,6 +77,12 @@ const NAV_ITEMS = [
 ];
 
 const BOTTOM_NAV = [
+  { icon: User, label: "Settings", href: (_id: string) => "/settings" },
+  {
+    icon: Settings,
+    label: "GitHub connection",
+    href: (_id: string) => "/repos?connection=github",
+  },
   {
     icon: Wand2,
     label: "AI Settings",
@@ -79,12 +91,15 @@ const BOTTOM_NAV = [
 ];
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
+  const [displayMode, setDisplayMode] = useDisplayMode();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [location] = useLocation();
-  const { user, isAuthenticated, logout } = useAuth();
-  const { activeSite } = useWorkspace();
+  const { user, isAuthenticated, loading, logout } = useAuth({
+    redirectOnUnauthenticated: true,
+  });
+  const { activeSite, setActiveSite } = useWorkspace();
   const { theme, toggleTheme } = useTheme();
 
   const { data: githubStatus } = trpc.github.status.useQuery(undefined, {
@@ -94,8 +109,24 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     enabled: isAuthenticated,
   });
 
+  const routeSiteId = location.match(
+    /^\/(?:dashboard|editor|inventory|assets|scheduler|themes|health|ai-settings|social-analytics)\/(\d+)(?:\/|$)/
+  )?.[1];
   const siteId =
-    activeSite?.id?.toString() || sites?.[0]?.id?.toString() || "0";
+    routeSiteId ||
+    activeSite?.id?.toString() ||
+    sites?.[0]?.id?.toString() ||
+    "0";
+  const currentSite =
+    sites?.find(site => String(site.id) === siteId) ||
+    (String(activeSite?.id) === siteId ? activeSite : null);
+  useEffect(() => {
+    if (currentSite && currentSite.id !== activeSite?.id)
+      setActiveSite(currentSite);
+  }, [currentSite, activeSite?.id, setActiveSite]);
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location]);
 
   // Cmd+K command palette
   useEffect(() => {
@@ -109,8 +140,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
+  if (loading) {
+    return <div className="min-h-screen bg-background" aria-busy="true" />;
+  }
+
   if (!isAuthenticated) {
-    window.location.href = getLoginUrl();
     return null;
   }
 
@@ -230,8 +264,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
+              aria-label="Open user menu"
               className={cn(
-                "flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-sidebar-accent transition-colors w-full",
+                "flex items-center gap-2 px-2 py-1.5 rounded-md hover:bg-sidebar-accent transition-colors w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar",
                 collapsed && "justify-center w-auto"
               )}
             >
@@ -256,6 +291,15 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
+            <DropdownMenuItem
+              onClick={() =>
+                setDisplayMode(displayMode === "desktop" ? "auto" : "desktop")
+              }
+            >
+              {displayMode === "desktop"
+                ? "Use automatic / mobile layout"
+                : "Use desktop layout"}
+            </DropdownMenuItem>
             <DropdownMenuItem onClick={toggleTheme}>
               {theme === "dark" ? (
                 <Sun className="w-4 h-4 mr-2" />
@@ -276,7 +320,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       {/* Collapse Toggle */}
       <button
         onClick={() => setCollapsed(!collapsed)}
-        className="absolute -right-3 top-20 w-6 h-6 rounded-full bg-sidebar border border-sidebar-border flex items-center justify-center hover:bg-sidebar-accent transition-colors z-10"
+        aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+        className="absolute -right-3 top-20 w-6 h-6 rounded-full bg-sidebar border border-sidebar-border flex items-center justify-center hover:bg-sidebar-accent transition-colors z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar"
       >
         {collapsed ? (
           <ChevronRight className="w-3 h-3" />
@@ -305,7 +350,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             <Sidebar />
             <button
               onClick={() => setMobileOpen(false)}
-              className="absolute top-4 right-4 text-muted-foreground"
+              aria-label="Close navigation menu"
+              className="absolute top-4 right-4 text-muted-foreground rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar"
             >
               <X className="w-4 h-4" />
             </button>
@@ -317,7 +363,11 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {/* Top Bar */}
         <header className="h-12 flex items-center gap-3 px-4 border-b border-border bg-card/50 flex-shrink-0">
-          <button className="md:hidden" onClick={() => setMobileOpen(true)}>
+          <button
+            aria-label="Open navigation menu"
+            className="md:hidden rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            onClick={() => setMobileOpen(true)}
+          >
             <Menu className="w-5 h-5 text-muted-foreground" />
           </button>
 
@@ -336,8 +386,16 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
           </button>
 
           {/* New Post Button */}
-          {activeSite && (
-            <Link href={`/editor/${activeSite.id}`}>
+          {currentSite && (
+            <Link
+              href={`/editor/${siteId}`}
+              onClick={event => {
+                if (location.startsWith(`/editor/${siteId}`)) {
+                  event.preventDefault();
+                  window.dispatchEvent(new Event("forge:new-post"));
+                }
+              }}
+            >
               <Button size="sm" className="h-7 text-xs gap-1">
                 <Plus className="w-3 h-3" />
                 New Post
@@ -352,7 +410,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <CommandPalette
         open={cmdOpen}
         onOpenChange={setCmdOpen}
-        activeSiteId={activeSite?.id}
+        activeSiteId={Number(siteId) || undefined}
       />
     </div>
   );

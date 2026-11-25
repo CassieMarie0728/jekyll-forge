@@ -1,4 +1,4 @@
-import React, { useEffect } from "react";
+import React from "react";
 import {
   View,
   Text,
@@ -8,8 +8,9 @@ import {
   ActivityIndicator,
 } from "react-native";
 import * as WebBrowser from "expo-web-browser";
-import * as SecureStore from "expo-secure-store";
 import { useAuthStore } from "../stores/authStore";
+import { getTrpcClient } from "../utils/trpc";
+import { getMobileApiBaseUrl } from "../utils/apiBaseUrl";
 
 WebBrowser.maybeCompleteAuthSession();
 
@@ -20,17 +21,22 @@ export default function LoginScreen() {
   const handleLogin = async () => {
     setLoading(true);
     try {
-      const apiUrl = process.env.EXPO_PUBLIC_API_URL || "http://localhost:3000";
+      const apiUrl = getMobileApiBaseUrl(process.env.EXPO_PUBLIC_API_URL);
       const redirectUrl = "jekyllforge://auth-callback";
 
-      // Construct OAuth URL
-      const oauthUrl = new URL(`${apiUrl}/api/oauth/authorize`);
-      oauthUrl.searchParams.append("redirect_uri", redirectUrl);
-      oauthUrl.searchParams.append("response_type", "code");
+      const startResponse = await fetch(`${apiUrl}/api/oauth/mobile/start`);
+      if (!startResponse.ok) {
+        throw new Error("Unable to start mobile sign-in.");
+      }
+      const { authorizationUrl } = (await startResponse.json()) as {
+        authorizationUrl?: string;
+      };
+      if (!authorizationUrl) {
+        throw new Error("Mobile sign-in did not return an authorization URL.");
+      }
 
-      // Open browser for OAuth
       const result = await WebBrowser.openAuthSessionAsync(
-        oauthUrl.toString(),
+        authorizationUrl,
         redirectUrl
       );
 
@@ -39,20 +45,16 @@ export default function LoginScreen() {
         const code = url.searchParams.get("code");
 
         if (code) {
-          // Exchange code for token
-          const response = await fetch(`${apiUrl}/api/oauth/callback`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ code }),
+          const data = await getTrpcClient().auth.exchangeMobileCode.mutate({
+            code,
           });
-
-          const data = await response.json();
-
-          if (data.token && data.user) {
-            await SecureStore.setItemAsync("authToken", data.token);
-            setToken(data.token);
-            setUser(data.user);
-          }
+          await setToken(data.token);
+          await setUser({
+            id: String(data.user.id),
+            openId: data.user.openId,
+            name: data.user.name ?? "",
+            email: data.user.email ?? "",
+          });
         }
       }
     } catch (error) {
@@ -76,7 +78,7 @@ export default function LoginScreen() {
           {loading ? (
             <ActivityIndicator color="#fff" />
           ) : (
-            <Text style={styles.buttonText}>Sign In with Manus</Text>
+            <Text style={styles.buttonText}>Sign In with GitHub</Text>
           )}
         </TouchableOpacity>
       </View>

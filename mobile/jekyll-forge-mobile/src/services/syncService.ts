@@ -1,3 +1,4 @@
+import NetInfo from "@react-native-community/netinfo";
 import { offlineStorage } from "./offlineStorage";
 
 export interface SyncStatus {
@@ -8,26 +9,44 @@ export interface SyncStatus {
   failedItems: number;
 }
 
+type SyncQueueItem = Awaited<
+  ReturnType<typeof offlineStorage.getSyncQueue>
+>[number];
+type SyncProcessor = (item: SyncQueueItem) => Promise<void>;
+
 class SyncService {
-  private isOnline = true;
+  private isOnline = false;
   private isSyncing = false;
+  private lastSyncTime: number | null = null;
+  private pendingItems = 0;
+  private failedItems = 0;
   private syncListeners: ((status: SyncStatus) => void)[] = [];
   private syncInterval: NodeJS.Timeout | null = null;
+  private unsubscribeNetwork: (() => void) | null = null;
+  private processor: SyncProcessor | null = null;
 
   constructor() {
     this.initializeNetworkListener();
+    void this.refreshQueueMetrics();
+  }
+
+  configureProcessor(processor: SyncProcessor) {
+    this.processor = processor;
   }
 
   private initializeNetworkListener() {
-    // In a real app, you'd use react-native-netinfo or similar
-    // For now, we'll use a simple approach
-    this.checkNetworkStatus();
+    this.unsubscribeNetwork = NetInfo.addEventListener(state => {
+      void this.setOnlineStatus(
+        Boolean(state.isConnected && state.isInternetReachable !== false)
+      );
+    });
   }
 
-  private checkNetworkStatus() {
-    // This would be replaced with actual network detection
-    // For demo purposes, we'll assume online
-    this.isOnline = true;
+  private async refreshQueueMetrics() {
+    const queue = await offlineStorage.getSyncQueue();
+    this.pendingItems = queue.filter(item => item.status !== "failed").length;
+    this.failedItems = queue.filter(item => item.status === "failed").length;
+    this.notifyListeners();
   }
 
   async setOnlineStatus(isOnline: boolean) {
@@ -48,9 +67,9 @@ class SyncService {
     return {
       isOnline: this.isOnline,
       isSyncing: this.isSyncing,
-      lastSyncTime: null,
-      pendingItems: 0,
-      failedItems: 0,
+      lastSyncTime: this.lastSyncTime,
+      pendingItems: this.pendingItems,
+      failedItems: this.failedItems,
     };
   }
 
@@ -72,7 +91,11 @@ class SyncService {
     try {
       const queue = await offlineStorage.getSyncQueue();
 
-      for (const item of queue) {
+      if (!this.processor) {
+        throw new Error("Offline sync processor is not configured");
+      }
+
+      for (const item of queue.filter(item => item.status !== "failed")) {
         try {
           await this.processSyncItem(item);
           await offlineStorage.removeFromSyncQueue(item.id);
@@ -81,33 +104,40 @@ class SyncService {
 
           // Increment retry count
           const newRetries = (item.retries || 0) + 1;
-          if (newRetries > 3) {
-            // Remove after 3 failed attempts
-            await offlineStorage.removeFromSyncQueue(item.id);
-          } else {
-            await offlineStorage.updateSyncQueueItem(item.id, {
-              retries: newRetries,
-            });
-          }
+          await offlineStorage.updateSyncQueueItem(item.id, {
+            retries: newRetries,
+            status: newRetries >= 3 ? "failed" : "pending",
+            lastError:
+              error instanceof Error ? error.message : "Unknown sync error",
+          });
         }
       }
     } finally {
       this.isSyncing = false;
+      this.lastSyncTime = Date.now();
+      await this.refreshQueueMetrics();
       this.notifyListeners();
     }
   }
 
-  private async processSyncItem(item: any) {
-    // This would call your tRPC procedures
-    // For now, we'll simulate the sync
-    return new Promise(resolve => {
-      setTimeout(resolve, 500);
-    });
+  private async processSyncItem(item: SyncQueueItem) {
+    if (!this.processor) {
+      throw new Error("Offline sync processor is not configured");
+    }
+    await this.processor(item);
   }
 
   async queueAction(
-    action: "create" | "update" | "delete" | "publish",
-    data: any
+    action:
+      | "create"
+      | "update"
+      | "delete"
+      | "publish"
+      | "scheduler-cancel"
+      | "scheduler-reschedule"
+      | "social-disconnect"
+      | "ab-publish-variation",
+    data: unknown
   ) {
     const item = {
       id: `${action}-${Date.now()}-${Math.random()}`,
@@ -115,6 +145,7 @@ class SyncService {
       data,
       timestamp: Date.now(),
       retries: 0,
+      status: "pending" as const,
     };
 
     await offlineStorage.addToSyncQueue(item);
@@ -124,6 +155,7 @@ class SyncService {
       await this.syncPendingItems();
     }
 
+    await this.refreshQueueMetrics();
     this.notifyListeners();
   }
 
@@ -144,6 +176,8 @@ class SyncService {
       clearInterval(this.syncInterval);
       this.syncInterval = null;
     }
+    this.unsubscribeNetwork?.();
+    this.unsubscribeNetwork = null;
   }
 }
 

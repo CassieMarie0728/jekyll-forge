@@ -11,26 +11,33 @@ import {
   Switch,
 } from "react-native";
 import { trpc } from "../utils/trpc";
+import { enqueuePostStatusUpdate } from "../services/offlineQueueProducers";
 
-interface PublishOptions {
-  title: string;
-  content: string;
-  tags: string[];
-  categories: string[];
-  isDraft: boolean;
-  scheduledDate?: string;
-  commitMessage: string;
-}
+type PublishablePost = {
+  title?: string;
+  content?: string;
+  frontMatter?: Record<string, unknown>;
+};
 
-export default function PublishScreen({ route, navigation }: any) {
-  const { postId, siteId, post } = route.params || {};
+type PublishScreenProps = {
+  route: {
+    params?: {
+      postId?: number;
+      siteId?: number;
+      post?: PublishablePost;
+    };
+  };
+  navigation: { goBack: () => void };
+};
+
+export default function PublishScreen({ route, navigation }: PublishScreenProps) {
+  const { postId, post } = route.params || {};
   const [isLoading, setIsLoading] = useState(false);
   const [isDraft, setIsDraft] = useState(true);
-  const [commitMessage, setCommitMessage] = useState("Update post");
-  const [scheduledDate, setScheduledDate] = useState<string | null>(null);
+  const commitMessage = "Update post";
+  const scheduledDate: string | null = null;
 
-  const publishMutation = trpc.posts.publish.useMutation();
-  const saveDraftMutation = trpc.posts.saveDraft.useMutation();
+  const updatePostMutation = trpc.posts.update.useMutation();
 
   const handlePublish = async () => {
     if (!post?.title?.trim()) {
@@ -48,30 +55,51 @@ export default function PublishScreen({ route, navigation }: any) {
           onPress: async () => {
             setIsLoading(true);
             try {
+              if (typeof postId !== "number") {
+                throw new Error("Save the post before changing its publication status.");
+              }
+
+              const updateInput = {
+                id: postId,
+                title: post.title,
+                markdown: post.content,
+                frontMatter: post.frontMatter,
+                status: isDraft
+                  ? "draft"
+                  : scheduledDate
+                    ? "scheduled"
+                    : "published",
+                scheduledAt: scheduledDate ? new Date(scheduledDate) : null,
+              } as const;
+
+              try {
+                await updatePostMutation.mutateAsync(updateInput);
+              } catch (error) {
+                await enqueuePostStatusUpdate(updateInput);
+                Alert.alert(
+                  "Update queued",
+                  "Your post status will retry when the connection is restored."
+                );
+                navigation.goBack();
+                return;
+              }
+
               if (isDraft) {
-                await saveDraftMutation.mutateAsync({
-                  postId,
-                  siteId,
-                  content: post.content,
-                  title: post.title,
-                  frontMatter: post.frontMatter,
-                });
                 Alert.alert("Success", "Post saved as draft");
               } else {
-                await publishMutation.mutateAsync({
-                  postId,
-                  siteId,
-                  content: post.content,
-                  title: post.title,
-                  frontMatter: post.frontMatter,
-                  commitMessage,
-                  scheduledDate,
-                });
-                Alert.alert("Success", "Post published successfully");
+                Alert.alert(
+                  "Success",
+                  scheduledDate
+                    ? "Post scheduled successfully"
+                    : "Post published successfully"
+                );
               }
               navigation.goBack();
-            } catch (error: any) {
-              Alert.alert("Error", error.message || "Failed to publish post");
+            } catch (error: unknown) {
+              Alert.alert(
+                "Error",
+                error instanceof Error ? error.message : "Failed to publish post"
+              );
             } finally {
               setIsLoading(false);
             }

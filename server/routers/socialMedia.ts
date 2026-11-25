@@ -18,8 +18,35 @@ import {
   getScheduledSocialPostsByRepurposedContent,
   cancelScheduledSocialPost,
 } from "../db";
-import { getSocialMediaService } from "../_core/socialMediaService";
+import {
+  FacebookService,
+  getSocialMediaService,
+  InstagramService,
+  LinkedInService,
+  TwitterService,
+} from "../_core/socialMediaService";
+import { toPublicSocialMediaAccount } from "../socialMediaAccountView";
 import { TRPCError } from "@trpc/server";
+
+export const SOCIAL_ANALYTICS_PLATFORMS = [
+  "twitter",
+  "linkedin",
+  "facebook",
+  "instagram",
+] as const;
+
+export async function getUserAnalyticsForSupportedPlatforms<T>(
+  userId: number,
+  getByPlatform: (
+    userId: number,
+    platform: (typeof SOCIAL_ANALYTICS_PLATFORMS)[number]
+  ) => Promise<T[]>
+) {
+  const analyticsByPlatform = await Promise.all(
+    SOCIAL_ANALYTICS_PLATFORMS.map(platform => getByPlatform(userId, platform))
+  );
+  return analyticsByPlatform.flat();
+}
 
 export const socialMediaRouter = router({
   /**
@@ -67,7 +94,8 @@ export const socialMediaRouter = router({
    * Get all connected social media accounts
    */
   getAccounts: protectedProcedure.query(async ({ ctx }) => {
-    return getSocialMediaAccountsByUserId(ctx.user.id);
+    const accounts = await getSocialMediaAccountsByUserId(ctx.user.id);
+    return accounts.map(toPublicSocialMediaAccount);
   }),
 
   /**
@@ -135,7 +163,13 @@ export const socialMediaRouter = router({
             .split("\n\n")
             .filter(t => t.trim())
             .map(t => t.trim());
-          result = await (service as any).postThread(tweets);
+          if (!(service instanceof TwitterService)) {
+            throw new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "Twitter service was not initialized",
+            });
+          }
+          result = await service.postThread(tweets);
         } else if (
           account.platform === "linkedin" &&
           content.format === "linkedin"
@@ -144,7 +178,13 @@ export const socialMediaRouter = router({
           const lines = content.content.split("\n");
           const title = lines[0] || "Check out this article";
           const body = lines.slice(1).join("\n");
-          result = await (service as any).postArticle(title, body);
+          if (!(service instanceof LinkedInService)) {
+            throw new TRPCError({
+              code: "INTERNAL_SERVER_ERROR",
+              message: "LinkedIn service was not initialized",
+            });
+          }
+          result = await service.postArticle(title, body);
         } else {
           throw new TRPCError({
             code: "BAD_REQUEST",
@@ -164,7 +204,7 @@ export const socialMediaRouter = router({
           clicks: 0,
         });
 
-        return { success: true, analyticsId, ...result };
+        return { analyticsId, ...result };
       } catch (error) {
         if (error instanceof TRPCError) throw error;
         console.error("[SocialMedia] Publish error:", error);
@@ -191,7 +231,11 @@ export const socialMediaRouter = router({
    * Get analytics by platform
    */
   getAnalyticsByPlatform: protectedProcedure
-    .input(z.object({ platform: z.enum(["twitter", "linkedin"]) }))
+    .input(
+      z.object({
+        platform: z.enum(["twitter", "linkedin", "facebook", "instagram"]),
+      })
+    )
     .query(async ({ ctx, input }) => {
       return getContentAnalyticsByPlatform(ctx.user.id, input.platform);
     }),
@@ -203,18 +247,11 @@ export const socialMediaRouter = router({
     .input(z.object({ analyticsId: z.number() }))
     .mutation(async ({ ctx, input }) => {
       try {
-        // Get all analytics and find by ID
-        const twitterAnalytics = await getContentAnalyticsByPlatform(
+        const userAnalytics = await getUserAnalyticsForSupportedPlatforms(
           ctx.user.id,
-          "twitter"
+          getContentAnalyticsByPlatform
         );
-        const linkedinAnalytics = await getContentAnalyticsByPlatform(
-          ctx.user.id,
-          "linkedin"
-        );
-        const analytics = [...twitterAnalytics, ...linkedinAnalytics].find(
-          a => a.id === input.analyticsId
-        );
+        const analytics = userAnalytics.find(a => a.id === input.analyticsId);
 
         if (!analytics || !analytics.externalPostId) {
           throw new TRPCError({
@@ -239,9 +276,29 @@ export const socialMediaRouter = router({
           account.platform,
           account.accessToken
         );
-        const metrics = await (service as any).getTweetMetrics(
-          analytics.externalPostId
-        );
+        let metrics;
+        switch (account.platform) {
+          case "twitter":
+            if (!(service instanceof TwitterService))
+              throw new Error("Twitter service was not initialized");
+            metrics = await service.getTweetMetrics(analytics.externalPostId);
+            break;
+          case "linkedin":
+            if (!(service instanceof LinkedInService))
+              throw new Error("LinkedIn service was not initialized");
+            metrics = await service.getPostMetrics(analytics.externalPostId);
+            break;
+          case "facebook":
+            if (!(service instanceof FacebookService))
+              throw new Error("Facebook service was not initialized");
+            metrics = await service.getMetrics(analytics.externalPostId);
+            break;
+          case "instagram":
+            if (!(service instanceof InstagramService))
+              throw new Error("Instagram service was not initialized");
+            metrics = await service.getMetrics(analytics.externalPostId);
+            break;
+        }
 
         // Update analytics
         await updateContentAnalytics(input.analyticsId, ctx.user.id, {
@@ -253,7 +310,7 @@ export const socialMediaRouter = router({
           retweets: metrics.retweets,
           shares: metrics.shares,
           lastSyncedAt: new Date(),
-          rawMetrics: metrics,
+          rawMetrics: { ...metrics },
         });
 
         return { success: true, metrics };
@@ -287,7 +344,7 @@ export const socialMediaRouter = router({
           message: "Account not found",
         });
       }
-      return account;
+      return toPublicSocialMediaAccount(account);
     }),
 
   /**

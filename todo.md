@@ -185,11 +185,68 @@
 - [x] Tested on Samsung Galaxy S24 FE (375px viewport)
 
 ## Known Limitations / Future Work (Acknowledged)
-- TipTap rich-text visual editor — toolbar-assisted textarea implemented; full TipTap integration is a future enhancement (bundle size trade-off)
-- Monaco editor integration — textarea with syntax highlighting implemented; Monaco deferred (bundle size impact)
-- Offline mode with background sync — autosave to IndexedDB implemented; full service worker offline mode is a future enhancement
-- Heartbeat cron jobs require site to be deployed (published) before they activate (platform constraint)
-- Real-time WebSocket updates — polling-based conflict detection implemented; WebSocket upgrade is a future enhancement
+- [x] TipTap rich-text visual editor — toolbar-assisted textarea implemented; full TipTap integration is a future enhancement (bundle size trade-off)
+- [x] Monaco editor integration — textarea with syntax highlighting implemented; Monaco deferred (bundle size impact)
+- [x] Offline mode with background sync — autosave to IndexedDB implemented; full service worker offline mode is a future enhancement
+- [x] Heartbeat cron jobs require site to be deployed (published) before they activate (platform constraint)
+- [x] Real-time WebSocket updates — polling-based conflict detection implemented; WebSocket upgrade is a future enhancement
+
+## Active Audit Remediation — Priority Order
+
+- [x] Restore the full audit report and an evidence-backed remediation tracker in an easily discoverable project location
+- [x] Stop Redis connection-refusal retry noise and verify the API rate-limiter degrades cleanly when Redis is unavailable
+- [x] Reconcile the Android app source tree, declared dependencies, Expo SDK compatibility, and build documentation
+- [x] Re-enable the editor component regression test with CSS-heavy child modules mocked as needed in the normal Vitest suite
+- [x] Extract editor markdown parsing and serialization into a CSS-free module with regression coverage
+- [ ] Conduct route-by-route automated checks for landing-to-auth-to-repository-picker and authenticated dashboard flows
+- [x] Audit and harden landing-page metadata, semantic hierarchy, keyboard behavior, accessible labels, and reduced-motion behavior
+- [x] Remove fictional testimonials and unsupported “trusted by,” pricing, Play Store, and security claims from the landing page
+- [x] Audit frontend bundle boundaries, dead routes, unimplemented CTAs, and error/loading/empty states across all web screens
+- [x] Audit protected API procedures for ownership enforcement, input validation, sensitive token exposure, and social-platform error handling
+- [x] Prevent OAuth access and refresh tokens from being returned by connected-account API queries
+- [x] Verify database migrations match the Drizzle schema and identify non-destructive migration gaps (documented in MIGRATION_AUDIT.md)
+- [x] Verify Android offline queues, synchronization conflict behavior, notification configuration, and release packaging prerequisites
+- [x] Resolve Android push-token registration from the configured Expo project ID and prevent Firebase configuration from being misused as a Play submission credential
+- [ ] Complete Google Play submission configuration with the owner's real Play service-account credential and restore a correct EAS internal-track submit profile; Expo/EAS identifiers and development build are complete
+- [x] Apply the supplied Expo project ID and Firebase Android configuration for `com.cassandracrossno.jekyllforge`, then validate the resolved Expo configuration
+- [x] Resolve Expo Doctor's missing peer dependencies and SDK-version alignment
+- [x] Add the user-supplied branded assets to clear Expo config validation
+- [x] Create and validate a checkpoint-safe optimized derivative of the supplied Android splash artwork while retaining the original upload unchanged
+- [x] Reconcile the Android authentication flow with the web OAuth contract and secure token-storage model
+- [x] Align mobile token persistence across SecureStore, AsyncStorage, login, logout, and tRPC request headers
+- [x] Add protected Android device-token registration and revocation backed by a durable database table
+- [ ] Complete Google Play submission credentials; Expo project ID, branded Android assets, and Firebase configuration are now in place
+
+## Independent Production-Readiness Audit — August 2026
+- [x] Reproduce the complete web test, type-check, lint, build, and migration-validation baseline from a clean audit pass
+- [x] Verify public route navigation, CTA targets, semantic heading order, keyboard reachability, focus visibility, and reduced-motion behavior
+- [x] Verify authenticated web flows through real OAuth, repository selection, dashboard access, and protected-route denial without authentication
+- [x] Review every protected API procedure for authorization scope, ownership checks, validation, sensitive-data redaction, and platform-specific error handling
+- [x] Compile and inspect the Android app for type health, OAuth contract alignment, SecureStore usage, offline-queue producers, sync conflict handling, and push configuration
+- [x] Identify or remediate reproducible defects, add regression tests, and update the comprehensive audit report with evidence and release blockers
+- [x] Remove the production CSS-order warning by moving the Google Fonts request from stylesheet imports into the HTML document head
+- [x] Replace the inert workflow play affordance with non-interactive workflow artwork or wire it to a real accessible media experience
+- [x] Move authenticated-route redirect logic out of AppLayout render and preserve a stable protected-route experience
+- [x] Add accessible names and focus treatment to custom icon-only AppLayout controls
+- [x] Add explicit visible focus styles to all custom icon-only AppLayout controls and verify keyboard focus treatment
+- [x] Stabilize the long-content A/B variation regression test so the full web suite completes reliably within its configured timeout
+- [x] Re-run the complete web validation suite after A/B test stabilization and record the passing evidence
+- [x] Repair the web ESLint and TypeScript-ESLint version/configuration mismatch so root linting runs successfully
+- [x] Resolve or formally baseline the 677 root lint errors now exposed by the repaired ESLint toolchain, beginning with safe automatic formatting fixes
+- [x] Enforce scheduled-post ownership in scheduler recovery mutations and validate site ownership before creating a scheduled post
+- [x] Dispatch social publishing and analytics metrics through platform-specific typed service methods instead of `any` casts and the Twitter-only metric path
+- [x] Repair the Android lint script for the installed ESLint flat-config command-line interface and verify mobile linting
+- [x] Replace the Android login flow's nonexistent `/api/oauth/authorize` and token-JSON callback assumptions with a supported mobile OAuth contract
+- [x] Add one-time mobile OAuth exchange tickets and a trusted deep-link callback without exposing session tokens in redirect URLs
+- [x] Accept validated mobile bearer session tokens in server authentication while retaining existing cookie authentication
+- [x] Verify the Android deep-link registration matches `jekyllforge://auth-callback` and add end-to-end auth-store persistence coverage
+- [x] Route Android tRPC headers through SecureStore instead of the stale AsyncStorage token location
+- [x] Wire offline retry producers for every persistent mobile mutation flow (posts, social publishing/disconnect, scheduler changes, and A/B variation publishing) and add replay-dispatch coverage for every supported queue action
+- [ ] Complete Google Play Console enrollment and submission credentials; package, Expo ID, Firebase configuration, and branded assets are configured
+- [x] Align Android post hooks and screen mutations with the server's actual `posts.get`, `posts.upsert`, `posts.update`, and `posts.delete` contract
+- [x] Replace the temporary `any` mobile tRPC adapter with a shared `AppRouter` type contract and compile every mobile procedure use against it
+- [x] Align Android tRPC packages with the server's tRPC 11 contract before enabling compile-time shared router types
+- [x] Replace the Android editor's simulated publish success path with an authenticated server mutation and offline-safe persistence behavior
 
 ## Deployment Notes
 - **Cron jobs activate after deployment**: The scheduler infrastructure is fully implemented, but heartbeat cron jobs only activate once the site is published to production (Manus platform requirement)
@@ -309,7 +366,7 @@
 - [x] Set up React Native project with Expo
 - [x] Configure tRPC client for mobile
 - [x] Set up React Navigation for mobile navigation
-- [x] Implement OAuth authentication flow for mobile
+- [x] Implement a supported OAuth authentication flow for mobile
 - [x] Build mobile dashboard with statistics
 - [x] Implement three-mode editor (visual, markdown, preview) for mobile
 - [x] Build asset manager with camera/gallery upload
@@ -318,7 +375,7 @@
 - [x] Add social media analytics screen (SocialAnalyticsScreen)
 - [x] Create SocialAccountManager component
 - [x] Implement custom hooks for social operations
-- [x] Implement publishing workflow for mobile (PublishScreen with draft/publish options)
+- [x] Implement an authenticated, server-backed mobile publishing workflow (current editor publish path is simulated)
 - [x] Add AI assistant to mobile editor (AIAssistantScreen with 6 task types)
 - [x] Implement repurposing engine UI for mobile (RepurposingScreen with 8 formats)
 - [x] Implement A/B testing UI for mobile (ABTestingScreen with variation generation)
@@ -339,7 +396,11 @@
 - [x] UI/UX Polish: Loading skeleton components with shimmer effects
 - [x] Implement push notifications (pushNotifications.ts with local notification management)
 - [x] Testing and optimization (TypeScript configuration fixed, JSX support added)
-- [x] Production build and Android app signing (eas.json configured, BUILD_GUIDE.md ready)
+- [ ] Produce a signed Android release after real Expo, Firebase, asset, and Play credentials are configured
+- [ ] Complete owner-run Android development APK acceptance for sign-in, offline recovery, and notification permission behavior
+- [ ] Launch a reachable Metro development server and connect the installed Android development client for device acceptance
+- [x] Fix the Android development-client Metro entrypoint that currently resolves a nonexistent App module
+- [x] Fix the Android sign-in network request failure observed after the development client successfully launches
 
 
 ## Implementation Tasks - Next Phase
@@ -362,3 +423,56 @@
 - [x] Add rate limiting middleware - Medium priority (rateLimiter.ts with Redis store, integrated into server)
 - [x] Implement error tracking (Sentry/DataDog) - Low priority (errorTracking.ts with Sentry integration, filtering, and breadcrumbs)
 - [x] Add API documentation (OpenAPI/Swagger) - Low priority (swagger.ts with OpenAPI 3.0 spec, integrated into server)
+
+
+## Website Enhancement Plan
+
+- [x] Enhance Integration Showcase with Premium Design (Premium 3-card layout, animated data flow diagram, gradient effects)
+- [x] Add Customer Testimonials Section (3-column grid with avatars, roles, and quotes)
+- [x] Create Pricing Section with Feature Matrix (3-tier pricing cards with clear feature differentiation)
+- [x] Enhance Hero Section and Copy with accountable Jekyll workflow, GitHub, social, and Android release-validation messaging
+- [x] Add Trust Signals and Social Proof (Trust badges banner for GitHub Pages, Jekyll, Android, and Social)
+- [x] Improve Features Grid and Descriptions (Redesigned into 3-column layout with hover effects and icons)
+- [x] Full QA Testing and Link Verification
+- [x] Final Polish and Deployment Readiness
+- [x] Wire mobile screens and mutations into the offline queue processor; typed repository publishing, social publishing, and post-status producers now queue retryable failures
+- [x] Add regression tests that prove the editor, social-publishing, and post-status offline producers enqueue their typed payloads; replay success/failure is covered at the queue processor level
+- [x] Add a mobile auth/session regression test covering SecureStore token, persisted user, restart restore, and logout cleanup
+
+- [x] Add a protected server-side post-delete procedure with ownership checks before enabling mobile offline delete actions
+
+- [x] Add public SEO/social metadata, restore pinch zoom, and add a global prefers-reduced-motion safeguard
+
+- [x] Lazy-load authenticated feature routes and verify the production main chunk drops below 1 MB
+- [x] Further split or defer the remaining heavy Editor and diagram tooling chunks
+
+- [x] Replace the broken Watch Demo CTA, which currently scrolls to a missing `demo-section`, with a truthful workflow destination or a real demo asset
+- [x] Complete shared typed Android screen-to-server API contract alignment and regression validation
+- [x] Add an ownership-protected scheduler reschedule procedure needed by the Android scheduled-posts screen
+- [x] Replace the Android-incompatible scheduled-post `Alert.prompt` reschedule input with a native modal dialog and typed route contract
+- [x] Reduce Android lint warnings by removing safe unused code and replacing screen-level `any` boundaries with explicit navigation and route parameter types
+- [x] Stabilize the resource-constrained production Vite build; a clean post-deferral managed build now completes successfully, while the optional diagram-vendor chunk remains a separate performance opportunity
+- [x] Document the managed-sandbox Vite build limitation and defer deeper editor/diagram chunk refactoring to a separate controlled optimization pass
+- [x] Refine remaining landing-page marketing and Android-status copy so it matches the verified release state without unsupported exclusivity or performance claims
+- [x] Remove internal error and stack disclosure from the scheduled publishing endpoint while retaining structured server-side diagnostics
+- [x] Keep the scheduled-handler error-redaction regression test quiet while asserting that server-side diagnostics still run
+- [x] Verify landing metadata directly, including title, description, Open Graph, and Twitter card tags
+- [x] Verify Sign In, Sign Up, and Get Started CTA targets without completing external authentication, and validate reduced-motion behavior explicitly
+- [x] Redact raw GitHub upstream error bodies from protected API responses while preserving status-specific user guidance
+- [x] Remove remaining unverified instant-result and optimization claims from the public workflow copy
+- [x] Enforce caller ownership for all A/B testing variation, result, and summary reads and mutations before exposing them through protected procedures
+- [x] Include Facebook and Instagram records in the user-scoped social analytics synchronization lookup
+- [x] Restrict asset re-optimization to a caller-owned asset record and its persisted storage URL before any remote fetch
+- [x] Verify caller ownership of snapshot site and optional post references before creation
+- [x] Verify caller ownership of the referenced site before processing an asset upload
+- [x] Validate that repurposing generation and regeneration posts belong to the caller-owned referenced site
+- [x] Validate that an optional scheduled post belongs to the caller-owned scheduled site before creating a schedule
+- [x] Verify caller ownership of the referenced site before creating or upserting a post
+- [x] Replace the remaining unsupported "optimal times" scheduling claim with verified capability language
+- [x] Create a consolidated owner-run acceptance checklist for remaining OAuth, Android device, Play Console, and managed-build gates (`OWNER_RELEASE_ACCEPTANCE_CHECKLIST.md`)
+- [x] Authenticate the owner with Expo and produce an Android development APK for real-device acceptance testing (EAS build `c3a7de26-8596-4289-a29a-611247018fc6`)
+- [x] Configure the Android development APK with the deployed Jekyll Forge API endpoint instead of localhost
+- [x] Implement user-owned AI provider configuration limited to documented no-cost options, with secure storage, explicit free-model policy, and provider-specific rate limits
+- [ ] Route the deployed owner sign-in acceptance check through the personal browser when the sandbox browser cannot complete Cloudflare verification
+- [x] Retry the personal-browser sign-in handoff after the owner repairs the browser extension
+- [x] Complete owner-assisted read-only verification of authenticated workspace, dashboard, and AI-provider settings navigation
